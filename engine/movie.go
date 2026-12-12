@@ -76,6 +76,22 @@ func (e *Engine) searchMovie(keyword string, provider mt.MovieProvider, fallback
 	return []*model.MovieSearchResult{info.ToSearchResult()}, nil
 }
 
+func filterMatchingMovieResults(keyword string, results []*model.MovieSearchResult) []*model.MovieSearchResult {
+	if !number.LooksLikeCode(keyword) || len(results) == 0 {
+		return results
+	}
+	filtered := make([]*model.MovieSearchResult, 0, len(results))
+	for _, r := range results {
+		if r == nil || !r.IsValid() {
+			continue
+		}
+		if number.Match(keyword, r.Number) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
 func (e *Engine) SearchMovie(keyword, name string, fallback bool) ([]*model.MovieSearchResult, error) {
 	if keyword = number.Trim(keyword); keyword == "" {
 		return nil, mt.ErrInvalidKeyword
@@ -84,7 +100,15 @@ func (e *Engine) SearchMovie(keyword, name string, fallback bool) ([]*model.Movi
 	if err != nil {
 		return nil, err
 	}
-	return e.searchMovie(keyword, provider, fallback)
+	results, err := e.searchMovie(keyword, provider, fallback)
+	if err != nil {
+		return nil, err
+	}
+	results = filterMatchingMovieResults(keyword, results)
+	if len(results) == 0 {
+		return nil, mt.ErrInfoNotFound
+	}
+	return results, nil
 }
 
 func (e *Engine) searchMovieAll(keyword string) (results []*model.MovieSearchResult, err error) {
@@ -151,51 +175,54 @@ func (e *Engine) SearchMovieAll(keyword string, fallback bool) (results []*model
 		return nil, mt.ErrInvalidKeyword
 	}
 
-	defer func() {
-		if err != nil {
-			return
-		}
-		if len(results) == 0 {
-			err = mt.ErrInfoNotFound
-			return
-		}
-		// remove duplicate results, if any.
-		msr := sets.NewOrderedSetWithHash(func(v *model.MovieSearchResult) string { return v.Provider + v.ID })
-		msr.Add(results...)
-		results = msr.AsSlice()
-		// post-processing
-		ps := new(slices.WeightedSlice[*model.MovieSearchResult, float64])
-		for _, result := range results {
-			if !result.IsValid() /* validation check */ {
-				continue
+	collectForKeyword := func(q string) []*model.MovieSearchResult {
+		found, _ := e.searchMovieAll(q)
+		if fallback {
+			if innerResults, innerErr := e.searchMovieFromDB(q, nil, true); innerErr == nil && len(innerResults) > 0 {
+				found = append(found, innerResults...)
 			}
-			if _, err := e.GetMovieProviderByName(result.Provider); err != nil {
-				e.logger.Printf("ignore provider %s as not found", result.Provider)
-				continue
-			}
-			priority := comparer.Compare(keyword, result.Number) *
-				e.MustGetMovieProviderByName(result.Provider).Priority()
-			ps.Append(result, priority)
 		}
-		// sort by priority.
-		results = ps.SortFunc(sort.Stable).Slice()
-	}()
-
-	if fallback /* query database for missing results  */ {
-		defer func() {
-			if innerResults, innerErr := e.searchMovieFromDB(keyword, nil, true);
-			// ignore DB query error.
-			innerErr == nil && len(innerResults) > 0 {
-				// overwrite error.
-				err = nil
-				// append results.
-				results = append(results, innerResults...)
-			}
-		}()
+		return filterMatchingMovieResults(keyword, found)
 	}
 
-	results, err = e.searchMovieAll(keyword)
-	return
+	results = collectForKeyword(keyword)
+	if len(results) == 0 {
+		for _, fb := range number.FallbackKeywords(keyword) {
+			if fbResults := collectForKeyword(fb); len(fbResults) > 0 {
+				results = fbResults
+				break
+			}
+		}
+	}
+
+	if len(results) == 0 {
+		return nil, mt.ErrInfoNotFound
+	}
+
+	// remove duplicate results, if any.
+	msr := sets.NewOrderedSetWithHash(func(v *model.MovieSearchResult) string { return v.Provider + v.ID })
+	msr.Add(results...)
+	results = msr.AsSlice()
+	// post-processing
+	ps := new(slices.WeightedSlice[*model.MovieSearchResult, float64])
+	for _, result := range results {
+		if !result.IsValid() /* validation check */ {
+			continue
+		}
+		if _, err := e.GetMovieProviderByName(result.Provider); err != nil {
+			e.logger.Printf("ignore provider %s as not found", result.Provider)
+			continue
+		}
+		priority := comparer.Compare(keyword, result.Number) *
+			e.MustGetMovieProviderByName(result.Provider).Priority()
+		ps.Append(result, priority)
+	}
+	// sort by priority.
+	results = ps.SortFunc(sort.Stable).Slice()
+	if len(results) == 0 {
+		return nil, mt.ErrInfoNotFound
+	}
+	return results, nil
 }
 
 func (e *Engine) getMovieInfoFromDB(provider mt.MovieProvider, id string) (*model.MovieInfo, error) {

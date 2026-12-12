@@ -221,6 +221,12 @@ func TestTrim(t *testing.T) {
 		{"SSNI-618-LTX-60FPS-BD.strm", "SSNI-618"},
 		{"WM-123", "WM-123"},
 		{"LTX-030", "LTX-030"}, // prefix must be kept.
+		{"SSIS-082_rgtmc_LTX.strm", "SSIS-082"},
+		{"489155.com@KV-286-01-LTX.strm", "KV-286"},
+		{"489155.com@BBI-099-2-LTX.strm", "BBI-099"},
+		{"www.98T.la@BNDV-00427-1_prob4_[LTX]restored_wm.strm", "BNDV-00427"},
+		{"[7sht.me]FC2-555173-C.strm", "FC2-555173"},
+		{"[7sht.me]heyzo_1816-C.strm", "heyzo_1816"},
 	} {
 		assert.Equal(t, unit.want, Trim(unit.orig), unit.orig)
 	}
@@ -327,4 +333,74 @@ func TestRequireFaceDetection(t *testing.T) {
 	} {
 		assert.Equal(t, unit.want, RequiresFaceDetection(unit.orig), unit.orig)
 	}
+}
+
+func TestLooksLikeCode(t *testing.T) {
+	for _, unit := range []struct {
+		s    string
+		want bool
+	}{
+		{"SSIS-082", true},
+		{"259LUXU-0427", true},
+		{"FC2-555173", true},
+		{"heyzo_1816", true},
+		{"050115-193", true},
+		{"MARRA-A030", true},
+		{"ssis00123", true},
+		{"n9110", true},
+		{"人妻の誘惑", false},
+		{"hello world movie", false},
+		{"", false},
+	} {
+		assert.Equal(t, unit.want, LooksLikeCode(unit.s), unit.s)
+	}
+}
+
+func TestMatch(t *testing.T) {
+	for _, unit := range []struct {
+		kw   string
+		cand string
+		want bool
+	}{
+		// Exact / normalized matches
+		{"SSIS-082", "SSIS-082", true},
+		{"ssis-082", "SSIS-082", true},
+		{"259LUXU-0427", "LUXU-427", true},
+		{"259LUXU-0427", "259LUXU-427", true},
+		{"229SCUTE-1093", "SCUTE-1093", true},
+		{"BNDV-00427", "BNDV-427", true},
+		{"BNDV-00427", "002BNDV-00427", true},
+		{"FC2-555173", "FC2-555173", true},
+		{"FC2-555173", "FC2-PPV-555173", true},
+		{"FC2-555173", "555173", true},
+		{"heyzo_1816", "HEYZO-1816", true},
+		{"050115-193", "050115_193", true},
+		{"DV-444", "DV-444_2005-01-01", true},
+		// Strict rejections (real false scrapes from DUGA / JavBus)
+		{"SSIS-082", "VDD-187", false},
+		{"KV-286", "VDD-194", false},
+		{"DASD-997", "FIRSTSTAR-1968", false},
+		{"KV-100", "KKV-1000", false},
+		{"KV-151", "KVDD-151", false},
+		{"KV-043", "NKKVR-043", false},
+		{"DV-444", "DV-1444_2019-09-13", false},
+		{"XV-163", "XV-1163", false},
+		{"259LUXU-1908", "259LUXU-1927", false},
+		{"AVOP-137", "AVOPVR-137", false},
+		{"ASD-371", "DASD-371", false},
+		{"DASD-43", "DASD-943", false},
+		{"HEYZO-1909", "HEYZO-1673", false},
+	} {
+		assert.Equal(t, unit.want, Match(unit.kw, unit.cand), "%s vs %s", unit.kw, unit.cand)
+	}
+}
+
+func TestFallbackKeywords(t *testing.T) {
+	assert.Equal(t, []string{"259LUXU-427", "LUXU-0427", "LUXU-427"}, FallbackKeywords("259LUXU-0427"))
+	assert.Equal(t, []string{"SCUTE-1093"}, FallbackKeywords("229SCUTE-1093"))
+	assert.Equal(t, []string{"BNDV-427"}, FallbackKeywords("BNDV-00427"))
+	assert.Equal(t, []string{"FC2-PPV-555173"}, FallbackKeywords("FC2-555173"))
+	assert.Equal(t, []string{"HEYZO-1816"}, FallbackKeywords("heyzo_1816"))
+	assert.Equal(t, []string{"050115_193"}, FallbackKeywords("050115-193"))
+	assert.Empty(t, FallbackKeywords("SSIS-082"))
 }
