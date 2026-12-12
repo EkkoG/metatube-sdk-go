@@ -54,7 +54,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           context: git
-          images: ghcr.io/metatube-community/metatube-server
+          images: ghcr.io/${{ github.repository_owner }}/metatube-server
           tags: |
             type=raw,value=dev,enable=${{ inputs.tag == '' }}
             type=semver,pattern={{version}},value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
